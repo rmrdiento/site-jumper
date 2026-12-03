@@ -7,7 +7,7 @@
       "responseHeaders": [{ "header": "content-security-policy", "operation": "remove" }]
     },
     "condition": {
-      "regexFilter": "^https?://([^/]+\\.)?kinopoisk\\.ru/",
+      "regexFilter": "^https?://([^/]+\\.)?kinopoisk\\.ru/(film|series)/[0-9]+",
       "resourceTypes": ["main_frame"]
     }
   }

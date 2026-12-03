@@ -47,3 +47,10 @@ test("озвучки с одинаковым адресом не показыв�
 test("мусор вместо ответа API", () => {
   for (const j of [null, {}, { data: null }, { error: { title: "x" } }]) assert.deepEqual(normalizePlayers(j), []);
 });
+
+test("правило снятия CSP совпадает с filmId на обычных адресах", () => {
+  const re = new RegExp(require("./rules.json")[0].condition.regexFilter);
+  for (const u of ["https://www.kinopoisk.ru/film/326/?x=1", "https://kinopoisk.ru/series/5", "https://hd.kinopoisk.ru/film/1/",
+    "https://www.kinopoisk.ru/", "https://www.kinopoisk.ru/user/1/", "https://www.kinopoisk.ru/film/", "https://kinopoisk.ru.evil.com/film/1/"])
+    assert.equal(re.test(u), filmId(u) !== null, u);
+});

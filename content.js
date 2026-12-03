@@ -2,6 +2,9 @@
 // Список плееров — из API Kinobox (как на зеркале), выбор плеера и озвучки — своя панель. Кинопоиск запрещает чужие фреймы через CSP — её снимает правило из rules.json.
 (() => {
   const api = globalThis.browser ?? chrome;
+  // CSP снимается только у документа, загруженного сразу на странице фильма; пришли по SPA-ссылке с другой страницы — нужна перезагрузка.
+  const loadedOnFilm = !!filmId(location.href);
+  let reloading = false; // sync() срабатывает на каждую мутацию — перезагружаем один раз
   const SKIP_KEY = "skipConfirm";
   const EMBED_ID = "site-jumper-embed";
   const btnCss = "padding:10px 16px;border:0;border-radius:999px;cursor:pointer;font:600 14px system-ui,sans-serif;";
@@ -139,6 +142,7 @@
     let box = document.getElementById(EMBED_ID);
     const id = filmId(location.href);
     if (!id) { box?.remove(); return; }
+    if (!loadedOnFilm) { reloading ||= (location.reload(), true); return; } // shortcut: страница перезагружается при SPA-переходе на фильм; без неё не обойтись, CSP не снять у уже загруженного документа
 
     const title = findTitle();
     if (!title) return; // страница ещё рисуется: повторим на следующей мутации
