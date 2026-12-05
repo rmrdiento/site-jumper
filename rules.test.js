@@ -1,6 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { filmId, normalizePlayers } = require("./rules.js");
+const { filmId, mirrorUrl, normalizePlayers } = require("./rules.js");
+
+test("адрес на зеркале", () => {
+  assert.equal(mirrorUrl("https://www.kinopoisk.ru/series/123/?x=1#y"), "https://www.kinopoisk.me/series/123/");
+  assert.equal(mirrorUrl("https://hd.kinopoisk.ru/film/5"), "https://www.kinopoisk.me/film/5/");
+  assert.equal(mirrorUrl("https://www.kinopoisk.ru/"), null);
+});
 
 test("id фильма и сериала", () => {
   assert.equal(filmId("https://www.kinopoisk.ru/film/705356/?socialAlias=x#cast"), "705356");

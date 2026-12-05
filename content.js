@@ -111,15 +111,80 @@
     const startIndex = Math.max(0, players.findIndex((p) => p.type === last));
     playerSel.value = startIndex;
     fillVoices();
-    box.prepend(bar);
+    box.firstElementChild.after(bar); // под панелью размера
     load(players[startIndex].url);
+  }
+
+  // Размер плеера: пресеты, запоминание, режим кино (на всё окно, выход — Esc) и ссылка на зеркало.
+  const SIZE_KEY = "playerSize";
+  const DEFAULT_SIZE = { w: "582px", h: "280px" };
+  const PRESETS = [["S", { w: "440px", h: "220px" }], ["M", DEFAULT_SIZE], ["L", { w: "100%", h: "380px" }]];
+  const applySize = (box, s) => { box.style.width = s.w; box.style.height = s.h; };
+
+  const style = document.createElement("style");
+  style.textContent = `#${EMBED_ID}.sj-theatre{position:fixed!important;inset:3vh 3vw!important;width:auto!important;height:auto!important;max-width:none!important;margin:0!important;resize:none!important;z-index:2147483646!important;}`;
+  document.head.appendChild(style);
+
+  function buildToolbar(box) {
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex;gap:4px;padding:4px 6px;background:#161616;";
+    const tool = (text, title, onClick) => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      b.title = title;
+      b.style.cssText = "min-width:28px;height:24px;padding:0 8px;border:0;border-radius:4px;cursor:pointer;background:#333;color:#fff;font:12px system-ui,sans-serif;";
+      b.addEventListener("click", onClick);
+      bar.appendChild(b);
+      return b;
+    };
+    for (const [name, size] of PRESETS) tool(name, `Размер плеера: ${name}`, () => applySize(box, size));
+
+    // Затемнение — отдельный слой: перекрывает страницу и закрывает режим по клику. Esc работает, пока фокус не в чужом iframe.
+    let backdrop = null;
+    const onEsc = (e) => {
+      if (!box.isConnected) return document.removeEventListener("keydown", onEsc, true);
+      if (e.key === "Escape") toggleTheatre();
+    };
+    const theatre = tool("⛶", "Режим кино (Esc — выйти)", () => toggleTheatre());
+    function toggleTheatre() {
+      const on = box.classList.toggle("sj-theatre");
+      theatre.textContent = on ? "✕" : "⛶";
+      backdrop?.remove();
+      backdrop = null;
+      if (on) {
+        backdrop = document.createElement("div");
+        backdrop.style.cssText = "position:fixed;inset:0;z-index:2147483645;background:rgba(0,0,0,.88);";
+        backdrop.addEventListener("click", toggleTheatre);
+        document.body.appendChild(backdrop);
+      }
+      document[on ? "addEventListener" : "removeEventListener"]("keydown", onEsc, true);
+    }
+
+    const mirror = tool("↗ зеркало", "Открыть эту страницу на зеркале в новой вкладке", async () => {
+      try {
+        const href = mirrorUrl(location.href);
+        if (href && (await confirmOnce())) window.open(href, "_blank", "noopener");
+      } catch (err) {
+        console.error("[Site Jumper]", err);
+      }
+    });
+    mirror.style.marginLeft = "auto";
+    return bar;
   }
 
   function buildEmbed(id) {
     const box = document.createElement("div");
     box.id = EMBED_ID;
     box.dataset.id = id;
-    box.style.cssText = "display:flex;flex-direction:column;width:100%;max-width:582px;aspect-ratio:582/280;margin:0 0 16px;border-radius:8px;overflow:hidden;background:#111;";
+    // resize:both — размер тянется за правый нижний угол; max-width ограничивает шириной колонки.
+    box.style.cssText = `display:flex;flex-direction:column;width:${DEFAULT_SIZE.w};height:${DEFAULT_SIZE.h};min-width:320px;min-height:180px;max-width:100%;resize:both;margin:0 0 16px;border-radius:8px;overflow:hidden;background:#111;`;
+    box.prepend(buildToolbar(box));
+    api.storage.local.get(SIZE_KEY).then(({ [SIZE_KEY]: s }) => { if (s) applySize(box, s); });
+    new ResizeObserver(() => {
+      if (box.classList.contains("sj-theatre")) return;
+      clearTimeout(box.sizeTimer);
+      box.sizeTimer = setTimeout(() => api.storage.local.set({ [SIZE_KEY]: { w: box.style.width, h: box.style.height } }), 300);
+    }).observe(box);
 
     const start = document.createElement("button");
     start.textContent = "▶ Смотреть здесь";
