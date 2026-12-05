@@ -69,3 +69,8 @@ test("индекс озвучки по названию", () => {
   assert.equal(voiceIndex(ts, undefined), -1);
   assert.equal(voiceIndex([], "Дубляж"), -1);
 });
+
+test("«Не указано» не ищется как озвучка", () => {
+  const { voiceIndex, NO_NAME } = require("./rules.js");
+  assert.equal(voiceIndex([{ name: NO_NAME }], NO_NAME), -1);
+});

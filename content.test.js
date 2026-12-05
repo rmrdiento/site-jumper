@@ -15,7 +15,7 @@ const PLAYERS = { data: [{
   ],
 }, { type: "veoveo", iframeUrl: "https://b.example/", translations: [] }] };
 
-function setup({ url = "https://www.kinopoisk.ru/film/326/", store = {} } = {}) {
+function setup({ url = "https://www.kinopoisk.ru/film/326/", store = {}, brokenStorage = false } = {}) {
   const dom = new JSDOM('<body><div id="col"><div id="title"><h1 itemprop="name">Тест</h1></div></div></body>',
     { url, runScripts: "outside-only", pretendToBeVisual: true });
   const w = dom.window;
@@ -29,6 +29,11 @@ function setup({ url = "https://www.kinopoisk.ru/film/326/", store = {} } = {}) 
     } },
     runtime: { sendMessage: async () => ({ json: PLAYERS }) },
   };
+  if (brokenStorage) { // как после перезагрузки расширения: «Extension context invalidated»
+    const boom = () => { throw new Error("Extension context invalidated"); };
+    w.chrome.storage.local.get = boom;
+    w.chrome.storage.local.set = boom;
+  }
   w.eval(SRC);
   const doc = w.document;
   const btn = (text) => [...doc.querySelectorAll("button")].find((b) => b.textContent.includes(text));
@@ -131,4 +136,41 @@ test("в режиме кино есть крестик на фоне", () => {
   const t = setup();
   t.btn("⛶").click();
   assert.ok([...t.doc.body.children].some((e) => e.textContent === "✕" && e.title.includes("Esc")));
+});
+
+test("зеркало: своё подтверждение и свой флаг «не спрашивать»", async () => {
+  const t = setup({ store: { skipConfirm: true } }); // флаг плееров на зеркало не действует
+  t.btn("зеркало").click();
+  await tick();
+  assert.match(t.doc.body.textContent, /kinopoisk\.me/);
+  t.doc.querySelector("input[type=checkbox]").checked = true;
+  await t.confirm();
+  assert.equal(t.opened.length, 1);
+  assert.equal(t.store.skipConfirmMirror, true);
+  t.btn("зеркало").click();
+  await tick();
+  assert.equal(t.opened.length, 2); // второй раз — без вопроса
+});
+
+test("озвучка «Не указано» не запоминается", async () => {
+  const t = setup({ store: { lastVoice: "Дубляж" } });
+  t.w.chrome.runtime.sendMessage = async () => ({ json: { data: [{ type: "x", iframeUrl: "https://c.example/", translations: [
+    { iframeUrl: "https://c.example/?t=1" }, { name: "Дубляж", iframeUrl: "https://c.example/?t=2" }] }] } });
+  await t.start();
+  const voice = t.doc.querySelectorAll("#site-jumper-embed select")[1];
+  voice.value = "0"; // первая озвучка без названия
+  voice.dispatchEvent(new t.w.Event("change"));
+  await tick();
+  assert.equal(t.store.lastVoice, "Дубляж");
+});
+
+test("если chrome.storage бросает исключения (после перезагрузки расширения), блок строится, а «не спрашивать» не ломает подтверждение", async () => {
+  const t = setup({ store: {} , brokenStorage: true });
+  assert.ok(t.box());
+  t.btn("Смотреть здесь").click();
+  await tick();
+  t.doc.querySelector("input[type=checkbox]").checked = true; // set() бросит — подтверждение всё равно должно пройти
+  await t.confirm();
+  await tick();
+  assert.equal(t.frame().src, "https://a.example/");
 });

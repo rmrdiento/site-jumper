@@ -6,21 +6,31 @@
   const loadedOnFilm = !!filmId(location.href);
   let reloading = false; // sync() срабатывает на каждую мутацию — перезагружаем один раз
   const SKIP_KEY = "skipConfirm";
+  const SKIP_MIRROR_KEY = "skipConfirmMirror";
+  const PLAYERS_WARNING = "Плееры загружаются со сторонних сайтов: там возможна реклама. Продолжить?";
+  const MIRROR_WARNING = "Откроется сторонний сайт kinopoisk.me: там возможна реклама. Продолжить?";
+
+  // После перезагрузки расширения API в уже открытой вкладке бросает исключение: тогда работаем без сохранения настроек.
+  const storage = {
+    get: async (keys) => { try { return await api.storage.local.get(keys); } catch { return {}; } },
+    set: async (obj) => { try { await api.storage.local.set(obj); } catch { /* не сохранилось — не страшно */ } },
+  };
   const EMBED_ID = "site-jumper-embed";
   const btnCss = "padding:10px 16px;border:0;border-radius:999px;cursor:pointer;font:600 14px system-ui,sans-serif;";
 
   // Своё окно подтверждения: window.confirm() в контент-скриптах ненадёжен (в Firefox может молча не показываться).
   // Возвращает { ok, remember }.
-  function askConfirm() {
+  function askConfirm(message) {
     return new Promise((resolve) => {
       const overlay = document.createElement("div");
       overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);";
       const box = document.createElement("div");
       box.style.cssText = "max-width:380px;padding:20px;border-radius:12px;background:#fff;color:#111;font:14px/1.4 system-ui,sans-serif;";
       box.innerHTML =
-        `<p style="margin:0 0 12px">Плееры загружаются со сторонних сайтов: там возможна реклама. Продолжить?</p>` +
+        `<p style="margin:0 0 12px"></p>` +
         `<label style="display:block;margin-bottom:14px"><input type="checkbox"> Больше не спрашивать</label>` +
         `<div style="display:flex;gap:8px;justify-content:flex-end"></div>`;
+      box.querySelector("p").textContent = message;
       const remember = box.querySelector("input");
       const row = box.querySelector("div");
       const done = (ok) => { overlay.remove(); resolve({ ok, remember: remember.checked }); };
@@ -37,11 +47,11 @@
     });
   }
 
-  async function confirmOnce() {
-    const { [SKIP_KEY]: skip } = await api.storage.local.get(SKIP_KEY);
+  async function confirmOnce(key = SKIP_KEY, message = PLAYERS_WARNING) {
+    const { [key]: skip } = await storage.get(key);
     if (skip) return true;
-    const { ok, remember } = await askConfirm();
-    if (ok && remember) await api.storage.local.set({ [SKIP_KEY]: true });
+    const { ok, remember } = await askConfirm(message);
+    if (ok && remember) await storage.set({ [key]: true });
     return ok;
   }
 
@@ -83,7 +93,7 @@
     const players = await loadPlayers(id);
     if (!players.length) { start.textContent = "Плееры не найдены"; return; }
 
-    const { [PLAYER_KEY]: last, [VOICE_KEY]: lastVoice } = await api.storage.local.get([PLAYER_KEY, VOICE_KEY]);
+    const { [PLAYER_KEY]: last, [VOICE_KEY]: lastVoice } = await storage.get([PLAYER_KEY, VOICE_KEY]);
     let voiceName = lastVoice;
     const bar = document.createElement("div");
     bar.style.cssText = "display:flex;gap:8px;padding:6px;background:#1b1b1b;";
@@ -108,13 +118,14 @@
     playerSel.addEventListener("change", () => {
       const p = players[playerSel.value];
       load(fillVoices());
-      api.storage.local.set({ [PLAYER_KEY]: p.type });
+      storage.set({ [PLAYER_KEY]: p.type });
     });
     voiceSel.addEventListener("change", () => {
       const t = players[playerSel.value].translations[voiceSel.value];
-      voiceName = t.name;
       load(t.url);
-      api.storage.local.set({ [VOICE_KEY]: t.name });
+      if (t.name === NO_NAME) return; // «Не указано» не запоминаем: оно совпало бы у любого другого плеера
+      voiceName = t.name;
+      storage.set({ [VOICE_KEY]: t.name });
     });
 
     const startIndex = Math.max(0, players.findIndex((p) => p.type === last));
@@ -175,7 +186,7 @@
     const mirror = tool("↗ зеркало", "Открыть эту страницу на зеркале в новой вкладке", async () => {
       try {
         const href = mirrorUrl(location.href);
-        if (href && (await confirmOnce())) window.open(href, "_blank", "noopener");
+        if (href && (await confirmOnce(SKIP_MIRROR_KEY, MIRROR_WARNING))) window.open(href, "_blank", "noopener");
       } catch (err) {
         console.error("[Site Jumper]", err);
       }
@@ -191,11 +202,11 @@
     // resize:both — размер тянется за правый нижний угол; max-width ограничивает шириной колонки.
     box.style.cssText = `display:flex;flex-direction:column;width:${DEFAULT_SIZE.w};height:${DEFAULT_SIZE.h};min-width:320px;min-height:180px;max-width:100%;resize:both;margin:0 0 16px;border-radius:8px;overflow:hidden;background:#111;`;
     box.prepend(buildToolbar(box));
-    api.storage.local.get(SIZE_KEY).then(({ [SIZE_KEY]: s }) => { if (s) applySize(box, s); });
+    storage.get(SIZE_KEY).then(({ [SIZE_KEY]: s }) => { if (s) applySize(box, s); });
     new ResizeObserver(() => {
       if (box.classList.contains("sj-theatre")) return;
       clearTimeout(box.sizeTimer);
-      box.sizeTimer = setTimeout(() => api.storage.local.set({ [SIZE_KEY]: { w: box.style.width, h: box.style.height } }), 300);
+      box.sizeTimer = setTimeout(() => storage.set({ [SIZE_KEY]: { w: box.style.width, h: box.style.height } }), 300);
     }).observe(box);
 
     const start = document.createElement("button");

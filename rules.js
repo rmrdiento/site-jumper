@@ -17,8 +17,10 @@ function mirrorUrl(href) {
   return id && `https://www.kinopoisk.me/${new URL(href).pathname.split("/")[1]}/${id}/`;
 }
 
+const NO_NAME = "Не указано"; // подпись озвучки, у которой в API нет названия
+
 // Индекс озвучки с таким названием (для запоминания выбора между фильмами и плеерами) или -1.
-const voiceIndex = (translations, name) => (name ? translations.findIndex((t) => t.name === name) : -1);
+const voiceIndex = (translations, name) => (name && name !== NO_NAME ? translations.findIndex((t) => t.name === name) : -1);
 
 const isHttps = (u) => {
   try { return new URL(u).protocol === "https:"; } catch { return false; }
@@ -32,8 +34,8 @@ function normalizePlayers(json) {
   for (const p of list) {
     if (!p || !isHttps(p.iframeUrl)) continue;
     const translations = (Array.isArray(p.translations) ? p.translations : [])
-      .map((t) => ({ name: t?.name || "Не указано", quality: t?.quality || "-", url: isHttps(t?.iframeUrl) ? t.iframeUrl : p.iframeUrl }));
-    const first = translations[0] ?? { name: "Не указано", quality: "-" };
+      .map((t) => ({ name: t?.name || NO_NAME, quality: t?.quality || "-", url: isHttps(t?.iframeUrl) ? t.iframeUrl : p.iframeUrl }));
+    const first = translations[0] ?? { name: NO_NAME, quality: "-" };
     players.push({
       type: String(p.type ?? ""),
       url: p.iframeUrl,
@@ -45,4 +47,4 @@ function normalizePlayers(json) {
   return players;
 }
 
-if (typeof module !== "undefined") module.exports = { filmId, mirrorUrl, voiceIndex, normalizePlayers, PLAYERS_API };
+if (typeof module !== "undefined") module.exports = { filmId, mirrorUrl, voiceIndex, NO_NAME, normalizePlayers, PLAYERS_API };
