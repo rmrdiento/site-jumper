@@ -51,6 +51,7 @@
 
   const selectCss = "flex:1;min-width:0;height:32px;padding:0 8px;border:0;border-radius:6px;background:#333;color:#fff;font:13px system-ui,sans-serif;";
   const PLAYER_KEY = "lastPlayer";
+  const VOICE_KEY = "lastVoice";
 
   // Список плееров запрашивает background.js (у content script на странице действует CORS).
   async function loadPlayers(id) {
@@ -82,7 +83,8 @@
     const players = await loadPlayers(id);
     if (!players.length) { start.textContent = "Плееры не найдены"; return; }
 
-    const { [PLAYER_KEY]: last } = await api.storage.local.get(PLAYER_KEY);
+    const { [PLAYER_KEY]: last, [VOICE_KEY]: lastVoice } = await api.storage.local.get([PLAYER_KEY, VOICE_KEY]);
+    let voiceName = lastVoice;
     const bar = document.createElement("div");
     bar.style.cssText = "display:flex;gap:8px;padding:6px;background:#1b1b1b;";
     const playerSel = makeSelect(players.map((p) => p.label));
@@ -99,20 +101,27 @@
       const p = players[playerSel.value];
       voiceSel.replaceChildren(...p.translations.map((t, i) => new Option(`${t.name} (${t.quality})`, i)));
       voiceSel.hidden = !p.translations.length;
+      const i = voiceIndex(p.translations, voiceName);
+      voiceSel.value = Math.max(0, i);
+      return p.translations[i]?.url ?? p.url; // запомненной озвучки у этого плеера нет — его адрес по умолчанию
     };
     playerSel.addEventListener("change", () => {
       const p = players[playerSel.value];
-      fillVoices();
-      load(p.url);
+      load(fillVoices());
       api.storage.local.set({ [PLAYER_KEY]: p.type });
     });
-    voiceSel.addEventListener("change", () => load(players[playerSel.value].translations[voiceSel.value].url));
+    voiceSel.addEventListener("change", () => {
+      const t = players[playerSel.value].translations[voiceSel.value];
+      voiceName = t.name;
+      load(t.url);
+      api.storage.local.set({ [VOICE_KEY]: t.name });
+    });
 
     const startIndex = Math.max(0, players.findIndex((p) => p.type === last));
     playerSel.value = startIndex;
-    fillVoices();
+    const url = fillVoices();
     box.firstElementChild.after(bar); // под панелью размера
-    load(players[startIndex].url);
+    load(url);
   }
 
   // Размер плеера: пресеты, запоминание, режим кино (на всё окно, выход — Esc) и ссылка на зеркало.
@@ -154,6 +163,9 @@
       if (on) {
         backdrop = document.createElement("div");
         backdrop.style.cssText = "position:fixed;inset:0;z-index:2147483645;background:rgba(0,0,0,.88);";
+        backdrop.textContent = "✕";
+        backdrop.title = "Закрыть (Esc)";
+        backdrop.style.cssText += "color:#fff;font:20px system-ui,sans-serif;text-align:right;padding:2px 10px;cursor:pointer;"; // видна и когда фокус в плеере и Esc не доходит
         backdrop.addEventListener("click", toggleTheatre);
         document.body.appendChild(backdrop);
       }

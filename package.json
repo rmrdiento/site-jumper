@@ -1,0 +1,6 @@
+{
+  "name": "site-jumper",
+  "private": true,
+  "scripts": { "test": "node --test content.test.js rules.test.js" },
+  "devDependencies": { "jsdom": "^26.1.0" }
+}

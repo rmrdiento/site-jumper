@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Site Jumper",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Встраивает плееры (список берётся с того же API, что и у зеркала) над заголовком фильма на страницах фильмов и сериалов Кинопоиска, с выбором плеера и озвучки.",
   "permissions": ["storage", "declarativeNetRequest"],
   "host_permissions": ["*://*.kinopoisk.ru/*", "*://kinopoisk.ru/*", "https://fbphdplay.top/*"],

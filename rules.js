@@ -17,6 +17,9 @@ function mirrorUrl(href) {
   return id && `https://www.kinopoisk.me/${new URL(href).pathname.split("/")[1]}/${id}/`;
 }
 
+// Индекс озвучки с таким названием (для запоминания выбора между фильмами и плеерами) или -1.
+const voiceIndex = (translations, name) => (name ? translations.findIndex((t) => t.name === name) : -1);
+
 const isHttps = (u) => {
   try { return new URL(u).protocol === "https:"; } catch { return false; }
 };
@@ -42,4 +45,4 @@ function normalizePlayers(json) {
   return players;
 }
 
-if (typeof module !== "undefined") module.exports = { filmId, mirrorUrl, normalizePlayers, PLAYERS_API };
+if (typeof module !== "undefined") module.exports = { filmId, mirrorUrl, voiceIndex, normalizePlayers, PLAYERS_API };

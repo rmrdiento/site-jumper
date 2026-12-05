@@ -60,3 +60,12 @@ test("правило снятия CSP совпадает с filmId на обыч
     "https://www.kinopoisk.ru/", "https://www.kinopoisk.ru/user/1/", "https://www.kinopoisk.ru/film/", "https://kinopoisk.ru.evil.com/film/1/"])
     assert.equal(re.test(u), filmId(u) !== null, u);
 });
+
+test("индекс озвучки по названию", () => {
+  const { voiceIndex } = require("./rules.js");
+  const ts = [{ name: "Оригинал" }, { name: "Дубляж" }];
+  assert.equal(voiceIndex(ts, "Дубляж"), 1);
+  assert.equal(voiceIndex(ts, "Нет такой"), -1);
+  assert.equal(voiceIndex(ts, undefined), -1);
+  assert.equal(voiceIndex([], "Дубляж"), -1);
+});
