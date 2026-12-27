@@ -47,4 +47,29 @@ function normalizePlayers(json) {
   return players;
 }
 
-if (typeof module !== "undefined") module.exports = { filmId, mirrorUrl, voiceIndex, NO_NAME, normalizePlayers, PLAYERS_API };
+// Рейтинги с других сайтов. По ID Кинопоиска Wikidata даёт адреса страниц, IMDb-оценку отдаёт сам Кинопоиск (XML).
+const wikidataUrl = (id) => "https://query.wikidata.org/sparql?format=json&query=" + encodeURIComponent(
+  `SELECT ?imdb ?letterboxd ?rt ?mc WHERE { ?f wdt:P2603 "${id}". OPTIONAL{?f wdt:P345 ?imdb} OPTIONAL{?f wdt:P6127 ?letterboxd} OPTIONAL{?f wdt:P1258 ?rt} OPTIONAL{?f wdt:P1712 ?mc} } LIMIT 1`);
+
+// Wikidata редактирует кто угодно: берём только значения ожидаемого вида, чтобы из них нельзя было собрать чужой адрес.
+const SLUGS = { imdb: /^tt\d+$/, letterboxd: /^[a-z0-9-]+$/, rt: /^(m|tv)\/[\w-]+$/, mc: /^(movie|tv)\/[\w-]+$/ };
+
+function wikidataIds(json) {
+  const row = json?.results?.bindings?.[0] ?? {};
+  return Object.fromEntries(Object.entries(SLUGS)
+    .map(([key, re]) => [key, row[key]?.value])
+    .filter(([key, v]) => typeof v === "string" && SLUGS[key].test(v)));
+}
+
+// Страницы, с которых читаем оценку (из блока aggregateRating в разметке).
+const ratingPages = (ids) => [
+  ids.letterboxd && { name: "Letterboxd", url: `https://letterboxd.com/film/${ids.letterboxd}/`, suffix: "/5" },
+  ids.rt && { name: "RT", url: `https://www.rottentomatoes.com/${ids.rt}`, suffix: "%" },
+  ids.mc && { name: "Metacritic", url: `https://www.metacritic.com/${ids.mc}/`, suffix: "/100" },
+].filter(Boolean);
+
+const asRating = (v) => (v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null);
+const parseImdbXml = (xml) => asRating(/<imdb_rating[^>]*>([\d.]+)</.exec(xml)?.[1]) || null; // 0 у Кинопоиска — «оценки нет»
+const parseAggregate = (html) => asRating(/"aggregateRating"\s*:\s*\{[^{}]*?"ratingValue"\s*:\s*"?([\d.]+)/.exec(html)?.[1]);
+
+if (typeof module !== "undefined") module.exports = { filmId, mirrorUrl, voiceIndex, NO_NAME, normalizePlayers, PLAYERS_API, wikidataUrl, wikidataIds, ratingPages, parseImdbXml, parseAggregate };

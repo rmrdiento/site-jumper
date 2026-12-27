@@ -145,6 +145,64 @@
   style.textContent = `#${EMBED_ID}.sj-theatre{position:fixed!important;inset:3vh 3vw!important;width:auto!important;height:auto!important;max-width:none!important;margin:0!important;resize:none!important;z-index:2147483646!important;}`;
   document.head.appendChild(style);
 
+  // Оценки других сайтов — под рейтингом Кинопоиска: загружаются сразу, без клика.
+  const RATINGS_ID = "site-jumper-ratings";
+
+  // Значки нарисованы здесь же: без файлов и без запросов на чужие сайты.
+  const svg = (body) => `<svg width="28" height="16" viewBox="0 0 28 16" aria-hidden="true">${body}</svg>`;
+  const letter = (x, y, size, text) => `<text x="${x}" y="${y}" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="${size}" fill="#000">${text}</text>`;
+  const LOGOS = {
+    IMDb: svg(`<rect width="28" height="16" rx="3" fill="#f5c518"/>${letter(14, 11.5, 9.5, "IMDb")}`),
+    Letterboxd: svg(`<circle cx="7" cy="8" r="5.5" fill="#ff8000"/><circle cx="21" cy="8" r="5.5" fill="#40bcf4"/><circle cx="14" cy="8" r="5.5" fill="#00e054"/>`),
+    RT: svg(`<circle cx="14" cy="9" r="6.5" fill="#fa320a"/><path d="M14 4 9 3l3-1 1-2 2 2 4 0-3 2 1 2z" fill="#0a8f3c"/>`),
+    Metacritic: svg(`<circle cx="14" cy="8" r="8" fill="#ffcc33"/>${letter(14, 11.5, 10, "M")}`),
+  };
+
+  function buildRatings(id) {
+    const list = document.createElement("div");
+    list.id = RATINGS_ID;
+    list.dataset.id = id;
+    list.style.cssText = "display:flex;flex-direction:column;gap:6px;margin:16px 0;font-size:14px;line-height:18px;";
+    const note = (text) => { list.textContent = text; list.style.opacity = ".6"; };
+    note("Другие сайты: загрузка…");
+    // через then: после перезагрузки расширения sendMessage бросает сразу, а не отклоняет промис
+    Promise.resolve().then(() => api.runtime.sendMessage({ type: "ratings", id })).then((res) => {
+      if (!res?.list?.length) return note("Другие сайты: нет оценок");
+      list.textContent = "";
+      list.style.opacity = "";
+      for (const r of res.list) {
+        const row = document.createElement(r.url ? "a" : "div");
+        row.title = `${r.name}: ${r.value}${r.suffix}`;
+        if (r.url) Object.assign(row, { href: r.url, target: "_blank", rel: "noopener noreferrer" });
+        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;color:inherit;text-decoration:none;";
+        const name = document.createElement("span");
+        name.style.cssText = "display:flex;align-items:center;gap:8px;";
+        name.innerHTML = LOGOS[r.name] ?? ""; // только константы выше
+        name.append(r.name);
+        const value = document.createElement("b");
+        value.textContent = `${r.value}${r.suffix === "%" ? "%" : ""}`;
+        row.append(name, value);
+        list.appendChild(row);
+      }
+    }).catch((err) => {
+      console.error("[Site Jumper]", err);
+      note("Другие сайты: не загрузились");
+    });
+    return list;
+  }
+
+  // Колонка рейтинга (класс с хешем, поэтому по началу имени); не нашли — ставим под заголовком.
+  let ratingsList = null;
+  function placeRatings(id, title) {
+    // Узел храним: если React выбросил колонку вместе со списком, вставляем тот же без нового запроса.
+    if (ratingsList?.dataset.id !== id) ratingsList = buildRatings(id);
+    const list = ratingsList;
+    const column = document.querySelector('[class*="styles_filmRating"]');
+    const rating = column?.contains(title) ? null : column?.firstElementChild;
+    if (rating && rating !== list) { if (list.previousElementSibling !== rating) rating.after(list); }
+    else if (title.nextElementSibling !== list) title.after(list);
+  }
+
   function buildToolbar(box) {
     const bar = document.createElement("div");
     bar.style.cssText = "display:flex;gap:4px;padding:4px 6px;background:#161616;";
@@ -229,8 +287,11 @@
   function sync() {
     let box = document.getElementById(EMBED_ID);
     const id = filmId(location.href);
-    if (!id) { box?.remove(); return; }
+    if (!id) { box?.remove(); document.getElementById(RATINGS_ID)?.remove(); return; }
     if (!loadedOnFilm) { reloading ||= (location.reload(), true); return; } // shortcut: страница перезагружается при SPA-переходе на фильм; без неё не обойтись, CSP не снять у уже загруженного документа
+
+    const stale = document.getElementById(RATINGS_ID);
+    if (stale && stale.dataset.id !== id) stale.remove(); // оценки прошлого фильма не должны висеть, пока рисуется новый
 
     const title = findTitle();
     if (!title) return; // страница ещё рисуется: повторим на следующей мутации
@@ -238,6 +299,7 @@
     if (box && box.dataset.id !== id) { box.remove(); box = null; } // другой фильм (SPA)
     box ??= buildEmbed(id);
     if (box.nextElementSibling !== title) title.before(box);
+    placeRatings(id, title);
   }
 
   // Кинопоиск — SPA: React перерисовывает страницу и меняет адрес без перезагрузки.

@@ -15,7 +15,7 @@ const PLAYERS = { data: [{
   ],
 }, { type: "veoveo", iframeUrl: "https://b.example/", translations: [] }] };
 
-function setup({ url = "https://www.kinopoisk.ru/film/326/", store = {}, brokenStorage = false } = {}) {
+function setup({ url = "https://www.kinopoisk.ru/film/326/", store = {}, brokenStorage = false, ratings = [] } = {}) {
   const dom = new JSDOM('<body><div id="col"><div id="title"><h1 itemprop="name">Тест</h1></div></div></body>',
     { url, runScripts: "outside-only", pretendToBeVisual: true });
   const w = dom.window;
@@ -27,7 +27,7 @@ function setup({ url = "https://www.kinopoisk.ru/film/326/", store = {}, brokenS
       get: async (keys) => Object.fromEntries([].concat(keys).map((k) => [k, store[k]])),
       set: async (o) => { Object.assign(store, o); },
     } },
-    runtime: { sendMessage: async () => ({ json: PLAYERS }) },
+    runtime: { sendMessage: async (msg) => (msg.type === "ratings" ? { list: ratings } : { json: PLAYERS }) },
   };
   if (brokenStorage) { // как после перезагрузки расширения: «Extension context invalidated»
     const boom = () => { throw new Error("Extension context invalidated"); };
@@ -173,4 +173,68 @@ test("если chrome.storage бросает исключения (после п
   await t.confirm();
   await tick();
   assert.equal(t.frame().src, "https://a.example/");
+});
+
+test("оценки других сайтов — отдельным списком; без адреса — просто текст", async () => {
+  const t = setup({ ratings: [
+    { name: "IMDb", value: 9.3, suffix: "/10", url: null },
+    { name: "RT", value: 89, suffix: "%", url: "https://www.rottentomatoes.com/m/x" },
+  ] });
+  await tick();
+  assert.equal(t.doc.querySelector('[title="IMDb: 9.3/10"]').tagName, "DIV");
+  const rt = t.doc.querySelector('[title="RT: 89%"]');
+  assert.equal(rt.textContent, "RT89%");
+  assert.ok(rt.querySelector("svg")); // значок сайта
+  assert.equal(rt.closest("#site-jumper-embed"), null); // не на плеере
+  assert.equal(rt.href, "https://www.rottentomatoes.com/m/x");
+});
+
+test("ошибка загрузки оценок не мешает плееру", async () => {
+  const t = setup();
+  t.w.chrome.runtime.sendMessage = async (msg) => { if (msg.type === "ratings") throw new Error("нет связи"); return { json: PLAYERS }; };
+  await t.start();
+  assert.equal(t.frame().src, "https://a.example/");
+});
+
+test("оценки встают под рейтинг Кинопоиска и убираются не на странице фильма", async () => {
+  const t = setup({ ratings: [{ name: "IMDb", value: 9.3, suffix: "/10", url: null }] });
+  const column = t.doc.createElement("div");
+  column.className = "styles_filmRating__abc";
+  column.innerHTML = "<div>9.1</div><div>баннер</div>";
+  t.doc.body.appendChild(column);
+  await tick(60);
+  const list = t.doc.getElementById("site-jumper-ratings");
+  assert.equal(list.previousElementSibling, column.firstElementChild);
+  t.w.history.pushState({}, "", "/");
+  t.doc.body.appendChild(t.doc.createElement("i"));
+  await tick(60);
+  assert.equal(t.doc.getElementById("site-jumper-ratings"), null);
+});
+
+test("нет колонки и нет оценок — подпись под заголовком", async () => {
+  const t = setup();
+  await tick();
+  const list = t.doc.getElementById("site-jumper-ratings");
+  assert.equal(list.previousElementSibling, t.doc.getElementById("title"));
+  assert.match(list.textContent, /нет оценок/);
+});
+
+test("перерисовка колонки не запрашивает оценки заново", async () => {
+  const t = setup();
+  let calls = 0;
+  t.w.chrome.runtime.sendMessage = async () => { calls++; return { list: [] }; };
+  await tick();
+  t.doc.getElementById("site-jumper-ratings").remove();
+  await tick(60);
+  assert.ok(t.doc.getElementById("site-jumper-ratings"));
+  assert.equal(calls, 1); // только первый, отложенный с самого старта
+});
+
+test("sendMessage бросает сразу — список сообщает об этом, sync не падает", async () => {
+  const t = setup();
+  t.w.chrome.runtime.sendMessage = () => { throw new Error("Extension context invalidated"); };
+  t.w.history.pushState({}, "", "/film/999/");
+  t.doc.body.appendChild(t.doc.createElement("i"));
+  await tick(60);
+  assert.match(t.doc.getElementById("site-jumper-ratings").textContent, /не загрузились/);
 });

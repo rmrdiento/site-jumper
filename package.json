@@ -2,7 +2,7 @@
   "name": "site-jumper",
   "private": true,
   "scripts": {
-    "test": "node --test content.test.js rules.test.js pack.test.js",
+    "test": "node --test content.test.js rules.test.js background.test.js pack.test.js",
     "pack": "node pack.js"
   },
   "devDependencies": {
