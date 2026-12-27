@@ -1,0 +1,41 @@
+# Тег v* → тесты → подпись Mozilla → релиз с xpi (Firefox), zip (Chrome) и updates.json.
+# updates.json Firefox берёт из последнего релиза: адрес — update_url в manifest.json. Поэтому без него релиз выпускать нельзя.
+# Нужны секреты репозитория AMO_JWT_ISSUER и AMO_JWT_SECRET, см. «Выпуск версии» в README.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Тесты и архив
+        run: |
+          V=$(node -p "require('./manifest.json').version")
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "Тег $GITHUB_REF_NAME не совпадает с версией $V в manifest.json"; exit 1; }
+          echo "V=$V" >> "$GITHUB_ENV"
+          npm ci
+          npm test
+          npm run pack
+          unzip -q "site-jumper-$V.zip" -d ext
+      - name: Подпись Mozilla
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          npx --yes web-ext@10.10.0 sign --channel unlisted --source-dir ext --artifacts-dir signed --no-input
+          mv signed/*.xpi "site-jumper-$V.xpi"
+      - name: Релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ID=$(node -p "require('./manifest.json').browser_specific_settings.gecko.id")
+          LINK="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/site-jumper-$V.xpi"
+          printf '{"addons":{"%s":{"updates":[{"version":"%s","update_link":"%s"}]}}}\n' "$ID" "$V" "$LINK" > updates.json
+          gh release create "$GITHUB_REF_NAME" "site-jumper-$V.xpi" "site-jumper-$V.zip" updates.json --verify-tag --title "Site Jumper $V" --notes "$(grep -F -- "- **$V**" README.md)"

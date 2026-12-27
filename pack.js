@@ -4,7 +4,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 
-const FILES = ["manifest.json", "background.js", "content.js", "rules.js", "rules.json", "icons/16.png", "icons/48.png", "icons/128.png"];
+const FILES = ["manifest.json", "background.js", "content.js", "rules.js", "rules.json", "popup.html", "popup.js", "icons/16.png", "icons/48.png", "icons/128.png"];
 module.exports = { FILES };
 
 if (require.main === module) {

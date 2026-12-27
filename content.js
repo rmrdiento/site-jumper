@@ -16,14 +16,22 @@
     set: async (obj) => { try { await api.storage.local.set(obj); } catch { /* не сохранилось — не страшно */ } },
   };
   const EMBED_ID = "site-jumper-embed";
+  const BACKDROP_ID = "site-jumper-backdrop";
   const btnCss = "padding:10px 16px;border:0;border-radius:999px;cursor:pointer;font:600 14px system-ui,sans-serif;";
 
+  // Верхний слой (popover) — единственный способ оказаться над шапкой Кинопоиска, не перенося блок в DOM: z-index не выходит за слой его колонки.
+  // Старый браузер без popover: плеер просто может оказаться под шапкой.
+  function toTopLayer(el, on) {
+    if (!el.showPopover || !el.isConnected || el.matches(":popover-open") === on) return;
+    if (on) { el.popover = "manual"; el.showPopover(); } else { el.hidePopover(); el.popover = null; }
+  }
+
   // Своё окно подтверждения: window.confirm() в контент-скриптах ненадёжен (в Firefox может молча не показываться).
-  // Возвращает { ok, remember }.
+  // Возвращает { ok, remember }. Окно — тоже в верхнем слое, иначе перемещённый плеер его закроет.
   function askConfirm(message) {
     return new Promise((resolve) => {
       const overlay = document.createElement("div");
-      overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);";
+      overlay.style.cssText = "position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);";
       const box = document.createElement("div");
       box.style.cssText = "max-width:380px;padding:20px;border-radius:12px;background:#fff;color:#111;font:14px/1.4 system-ui,sans-serif;";
       box.innerHTML =
@@ -44,6 +52,7 @@
       overlay.addEventListener("click", (e) => { if (e.target === overlay) done(false); });
       overlay.appendChild(box);
       document.body.appendChild(overlay);
+      toTopLayer(overlay, true);
     });
   }
 
@@ -100,6 +109,17 @@
     const playerSel = makeSelect(players.map((p) => p.label));
     const voiceSel = makeSelect([]);
     bar.append(playerSel, voiceSel);
+    if (players.length > 1) {
+      const next = document.createElement("button");
+      next.textContent = "⏭";
+      next.title = "Следующий плеер — если этот не работает";
+      next.style.cssText = "height:32px;padding:0 10px;border:0;border-radius:6px;cursor:pointer;background:#333;color:#fff;font:13px system-ui,sans-serif;";
+      next.addEventListener("click", () => {
+        playerSel.value = (Number(playerSel.value) + 1) % players.length;
+        playerSel.dispatchEvent(new Event("change"));
+      });
+      bar.append(next);
+    }
 
     let frame = null;
     const load = (url) => {
@@ -135,18 +155,27 @@
     load(url);
   }
 
-  // Размер плеера: пресеты, запоминание, режим кино (на всё окно, выход — Esc) и ссылка на зеркало.
+  // Настройки блока: размер, место (null — над заголовком), замок, свёрнут ли, загружать ли без клика (из меню расширения).
   const SIZE_KEY = "playerSize";
-  const DEFAULT_SIZE = { w: "582px", h: "280px" };
-  const PRESETS = [["S", { w: "440px", h: "220px" }], ["M", DEFAULT_SIZE], ["L", { w: "100%", h: "380px" }]];
+  const POS_KEY = "playerPos";
+  const LOCK_KEY = "playerLocked";
+  const COLLAPSED_KEY = "playerCollapsed";
+  const AUTO_KEY = "autoload";
+  const FADE_KEY = "fade"; // непрозрачность перемещённого плеера без мыши: 1 — не просвечивает
+  const applyFade = (box, v) => box.style.setProperty("--sj-fade", v ?? 1);
   const applySize = (box, s) => { box.style.width = s.w; box.style.height = s.h; };
 
   const style = document.createElement("style");
-  style.textContent = `#${EMBED_ID}.sj-theatre{position:fixed!important;inset:3vh 3vw!important;width:auto!important;height:auto!important;max-width:none!important;margin:0!important;resize:none!important;z-index:2147483646!important;}`;
+  style.textContent = `#${EMBED_ID}.sj-theatre{position:fixed!important;inset:3vh 3vw!important;width:auto!important;height:auto!important;max-width:none!important;margin:0!important;resize:none!important;z-index:2147483646!important;}
+#${EMBED_ID}.sj-collapsed{height:auto!important;min-height:0!important;resize:none!important;}
+#${EMBED_ID}.sj-collapsed>:not(:first-child){display:none!important;}
+#${EMBED_ID}{transition:opacity .2s;}
+#${EMBED_ID}.sj-moved:not(.sj-theatre):not(:hover){opacity:var(--sj-fade,1);}`;
   document.head.appendChild(style);
 
   // Оценки других сайтов — под рейтингом Кинопоиска: загружаются сразу, без клика.
   const RATINGS_ID = "site-jumper-ratings";
+  const HIDDEN_KEY = "hiddenRatings"; // выключенные в меню расширения
 
   // Значки нарисованы здесь же: без файлов и без запросов на чужие сайты.
   const svg = (body) => `<svg width="28" height="16" viewBox="0 0 28 16" aria-hidden="true">${body}</svg>`;
@@ -165,13 +194,19 @@
     list.style.cssText = "display:flex;flex-direction:column;gap:6px;margin:16px 0;font-size:14px;line-height:18px;";
     const note = (text) => { list.textContent = text; list.style.opacity = ".6"; };
     note("Другие сайты: загрузка…");
-    // через then: после перезагрузки расширения sendMessage бросает сразу, а не отклоняет промис
-    Promise.resolve().then(() => api.runtime.sendMessage({ type: "ratings", id })).then((res) => {
-      const problem = res?.problem && `Не все сайты: ${res.problem}`;
-      if (!res?.list?.length) return note(problem || "Другие сайты: нет оценок");
+    (async () => {
+      const { [HIDDEN_KEY]: hidden = [] } = await storage.get(HIDDEN_KEY);
+      if (RATING_NAMES.every((n) => hidden.includes(n))) { list.style.display = "none"; return; } // всё выключено — и запросов нет
+      const res = await api.runtime.sendMessage({ type: "ratings", id });
+      const shown = (res?.list ?? []).filter((r) => !hidden.includes(r.name));
+      const failed = (res?.failed ?? []).filter((f) => !hidden.includes(f.name));
+      const problem = failed.length && (res.noAccess
+        ? "Нет доступа к другим сайтам: кнопка «Расширения» (пазл) в браузере → Site Jumper → «Разрешить доступ»"
+        : `Не все сайты: ${failed.map((f) => `${f.name} — ${f.reason}`).join("; ")}`);
+      if (!shown.length) return note(problem || "Другие сайты: нет оценок");
       list.textContent = "";
       list.style.opacity = "";
-      for (const r of res.list) {
+      for (const r of shown) {
         const row = document.createElement(r.url ? "a" : "div");
         row.title = `${r.name}: ${r.value}${r.suffix}`;
         if (r.url) Object.assign(row, { href: r.url, target: "_blank", rel: "noopener noreferrer" });
@@ -182,6 +217,7 @@
         name.append(r.name);
         const value = document.createElement("b");
         value.textContent = `${r.value}${r.suffix === "%" ? "%" : ""}`;
+        value.style.color = ratingColor(r.value, r.suffix);
         row.append(name, value);
         list.appendChild(row);
       }
@@ -191,7 +227,7 @@
         row.style.cssText = "opacity:.6;font-size:12px;";
         list.appendChild(row);
       }
-    }).catch((err) => {
+    })().catch((err) => {
       console.error("[Site Jumper]", err);
       note("Другие сайты: не загрузились");
     });
@@ -216,9 +252,93 @@
     else if (title.nextElementSibling !== list) title.after(list);
   }
 
-  function buildToolbar(box) {
+  // IMDb в подборках и поиске — рядом с оценкой Кинопоиска. Спрашиваем, только когда строка видна, и не больше четырёх сразу.
+  const LIST_RATING = '[class*="styles_kinopoiskValueBlock"], .search_results .rating';
+  const BADGE_CLASS = "site-jumper-imdb";
+  let listed = new WeakMap(); // элемент с оценкой → { id, badge }
+  let imdbOn = false; // пока не прочитали настройку
+  let active = 0;
+  const waiting = [];
+  const onScreen = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) if (isIntersecting) {
+      onScreen.unobserve(target);
+      if (!waiting.includes(target)) waiting.push(target); // строка сменила фильм, ещё стоя в очереди
+    }
+    nextBadge();
+  }, { rootMargin: "300px" });
+
+  function listedFilm(el) {
+    for (let n = el.parentElement, i = 0; n && i < 6; n = n.parentElement, i++) {
+      const link = n.querySelector('a[href*="/film/"], a[href*="/series/"]');
+      if (link) return filmId(link.href);
+    }
+    return null;
+  }
+
+  function markLists() {
+    if (!imdbOn || filmId(location.href)) return;
+    for (const b of document.querySelectorAll("." + BADGE_CLASS)) if (b.ratingEl && !b.ratingEl.isConnected) b.remove(); // оценку перерисовали, а наш значок остался
+    for (const el of document.querySelectorAll(LIST_RATING)) {
+      const id = listedFilm(el);
+      const known = listed.get(el);
+      if (!id || known?.id === id) continue;
+      known?.badge?.remove(); // React отдал ту же строку другому фильму
+      listed.set(el, { id });
+      onScreen.unobserve(el); // иначе повторный observe не сработает
+      onScreen.observe(el);
+    }
+  }
+
+  async function nextBadge() {
+    if (active >= 4 || !waiting.length) return;
+    const el = waiting.shift();
+    const film = listed.get(el);
+    active++;
+    nextBadge();
+    try {
+      const res = film && el.isConnected && (await api.runtime.sendMessage({ type: "imdb", id: film.id }));
+      if (res?.value && el.isConnected && listed.get(el) === film) film.badge = addBadge(el, res.value);
+    } catch (err) {
+      console.error("[Site Jumper]", err);
+    }
+    active--;
+    nextBadge();
+  }
+
+  function addBadge(el, value) {
+    const inSearch = el.matches(".rating");
+    const after = inSearch ? el : el.parentElement; // в подборке — под числом оценок
+    if (after.nextElementSibling?.classList.contains(BADGE_CLASS)) return null; // вторая копия расширения уже поставила
+    const badge = document.createElement("div");
+    badge.className = BADGE_CLASS;
+    badge.ratingEl = el;
+    badge.title = `IMDb: ${value}/10`;
+    badge.innerHTML = LOGOS.IMDb; // константа выше
+    badge.style.cssText = "display:flex;align-items:center;gap:6px;margin-top:4px;font:600 13px/16px system-ui,sans-serif;";
+    // В поиске оценка Кинопоиска стоит абсолютно: встаём под неё, по её правому краю.
+    if (inSearch) Object.assign(badge.style, { position: "absolute", margin: "0", top: `${el.offsetTop + el.offsetHeight + 6}px`, right: `${(el.offsetParent?.clientWidth ?? 0) - el.offsetLeft - el.offsetWidth}px` });
+    const number = document.createElement("span");
+    number.textContent = value;
+    number.style.color = ratingColor(value, "/10");
+    badge.append(number);
+    after.after(badge);
+    return badge;
+  }
+
+  function setImdbOn(hidden = []) {
+    imdbOn = !hidden.includes("IMDb");
+    if (imdbOn) return markLists();
+    for (const b of document.querySelectorAll("." + BADGE_CLASS)) b.remove();
+    listed = new WeakMap();
+  }
+  storage.get(HIDDEN_KEY).then((s) => setImdbOn(s[HIDDEN_KEY]));
+
+  // onExpand — блок развернули. Возвращает { bar, restore }: restore применяет сохранённые настройки.
+  function buildToolbar(box, onExpand) {
     const bar = document.createElement("div");
-    bar.style.cssText = "display:flex;gap:4px;padding:4px 6px;background:#161616;";
+    bar.title = "Тяните за панель, чтобы переместить плеер";
+    bar.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 6px;background:#161616;color:#888;cursor:move;touch-action:none;user-select:none;";
+    bar.append("⠿");
     const tool = (text, title, onClick) => {
       const b = document.createElement("button");
       b.textContent = text;
@@ -228,7 +348,54 @@
       bar.appendChild(b);
       return b;
     };
-    for (const [name, size] of PRESETS) tool(name, `Размер плеера: ${name}`, () => applySize(box, size));
+    const inTheatre = () => box.classList.contains("sj-theatre");
+    const presets = SIZE_PRESETS.map(([name, size]) => tool(name, `Размер плеера: ${name}`, () => { applySize(box, size); place(); }));
+
+    // Перемещение: блок остаётся на своём месте в DOM (перенос iframe перезагрузил бы видео), меняется только position.
+    let pos = null;
+    let locked = false;
+    const fit = (p) => clampPos(p, { w: box.offsetWidth, h: box.offsetHeight }, { w: document.documentElement.clientWidth, h: window.innerHeight });
+    function place() {
+      dock.style.display = pos ? "" : "none";
+      box.classList.toggle("sj-moved", !!pos);
+      toTopLayer(box, !!pos || inTheatre());
+      if (!pos) return Object.assign(box.style, { position: "", left: "", top: "", right: "", bottom: "", zIndex: "", margin: "0 0 16px" });
+      Object.assign(box.style, { position: "fixed", zIndex: "2147483000", margin: "0" });
+      if (inTheatre()) return; // размеры сейчас не свои; место поправим на выходе
+      const { x, y } = fit(pos);
+      Object.assign(box.style, { left: `${x}px`, top: `${y}px`, right: "auto", bottom: "auto" }); // auto — у popover по умолчанию inset:0
+    }
+    box.refit = place;
+    // Окно стало меньше — плеер остаётся на виду; сохранённое место не меняем.
+    window.addEventListener("resize", function onResize() {
+      if (box.isConnected) place(); else window.removeEventListener("resize", onResize);
+    });
+    bar.addEventListener("pointerdown", (e) => {
+      if (locked || e.button || inTheatre() || e.target.closest("button")) return;
+      e.preventDefault();
+      const from = box.getBoundingClientRect();
+      let moved = false;
+      bar.setPointerCapture?.(e.pointerId); // иначе над iframe движения мыши уйдут в него
+      const move = (ev) => {
+        const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
+        if (!moved && Math.hypot(dx, dy) < 4) return; // просто клик
+        if (!moved && !pos) box.style.width = `${from.width}px`; // вне колонки max-width уже не держит прежнюю ширину
+        moved = true;
+        pos = { x: from.left + dx, y: from.top + dy };
+        place();
+        pos = fit(pos);
+      };
+      const end = () => {
+        bar.removeEventListener("pointermove", move);
+        for (const t of ["pointerup", "pointercancel"]) bar.removeEventListener(t, end);
+        if (!moved) return;
+        const size = { w: box.style.width, h: box.style.height }; // ширину зафиксировали выше
+        box.savedSize = JSON.stringify(size);
+        storage.set({ [POS_KEY]: pos, [SIZE_KEY]: size });
+      };
+      bar.addEventListener("pointermove", move);
+      for (const t of ["pointerup", "pointercancel"]) bar.addEventListener(t, end);
+    });
 
     // Затемнение — отдельный слой: перекрывает страницу и закрывает режим по клику. Esc работает, пока фокус не в чужом iframe.
     let backdrop = null;
@@ -238,12 +405,14 @@
     };
     const theatre = tool("⛶", "Режим кино (Esc — выйти)", () => toggleTheatre());
     function toggleTheatre() {
+      if (box.classList.contains("sj-collapsed")) setCollapsed(false);
       const on = box.classList.toggle("sj-theatre");
       theatre.textContent = on ? "✕" : "⛶";
       backdrop?.remove();
       backdrop = null;
       if (on) {
         backdrop = document.createElement("div");
+        backdrop.id = BACKDROP_ID;
         backdrop.style.cssText = "position:fixed;inset:0;z-index:2147483645;background:rgba(0,0,0,.88);";
         backdrop.textContent = "✕";
         backdrop.title = "Закрыть (Esc)";
@@ -252,8 +421,33 @@
         document.body.appendChild(backdrop);
       }
       document[on ? "addEventListener" : "removeEventListener"]("keydown", onEsc, true);
+      place();
     }
 
+    const collapse = tool("–", "", () => {
+      if (inTheatre()) toggleTheatre();
+      const on = !box.classList.contains("sj-collapsed");
+      setCollapsed(on);
+      storage.set({ [COLLAPSED_KEY]: on });
+    });
+    function setCollapsed(on) {
+      box.classList.toggle("sj-collapsed", on);
+      collapse.textContent = on ? "▢" : "–";
+      collapse.title = on ? "Развернуть плеер" : "Свернуть плеер в полоску (видео не останавливается)";
+      place();
+      if (!on) onExpand();
+    }
+
+    const lock = tool("🔓", "", () => { setLocked(!locked); storage.set({ [LOCK_KEY]: locked }); });
+    function setLocked(on) {
+      locked = on;
+      lock.textContent = on ? "🔒" : "🔓";
+      lock.title = on ? "Место и размер закреплены — нажмите, чтобы открепить" : "Закрепить место и размер плеера";
+      bar.style.cursor = on ? "" : "move";
+      box.style.resize = on ? "none" : "both";
+      for (const b of [...presets, dock]) { b.disabled = on; b.style.opacity = on ? ".4" : ""; }
+    }
+    const dock = tool("⤓", "Вернуть плеер на место над заголовком", () => { pos = null; place(); storage.set({ [POS_KEY]: null }); });
     const mirror = tool("↗ зеркало", "Открыть эту страницу на зеркале в новой вкладке", async () => {
       try {
         const href = mirrorUrl(location.href);
@@ -263,7 +457,14 @@
       }
     });
     mirror.style.marginLeft = "auto";
-    return bar;
+    return {
+      bar,
+      restore(s) {
+        if (s[POS_KEY]) pos = s[POS_KEY];
+        setLocked(!!s[LOCK_KEY]);
+        setCollapsed(!!s[COLLAPSED_KEY]);
+      },
+    };
   }
 
   function buildEmbed(id) {
@@ -271,33 +472,83 @@
     box.id = EMBED_ID;
     box.dataset.id = id;
     // resize:both — размер тянется за правый нижний угол; max-width ограничивает шириной колонки.
-    box.style.cssText = `display:flex;flex-direction:column;width:${DEFAULT_SIZE.w};height:${DEFAULT_SIZE.h};min-width:320px;min-height:180px;max-width:100%;resize:both;margin:0 0 16px;border-radius:8px;overflow:hidden;background:#111;`;
-    box.prepend(buildToolbar(box));
-    storage.get(SIZE_KEY).then(({ [SIZE_KEY]: s }) => { if (s) applySize(box, s); });
+    box.style.cssText = `display:flex;flex-direction:column;width:${DEFAULT_SIZE.w};height:${DEFAULT_SIZE.h};min-width:320px;min-height:180px;max-width:100%;resize:both;margin:0 0 16px;padding:0;border:0;border-radius:8px;overflow:hidden;background:#111;`;
+    let autoload = false;
+    const { bar, restore } = buildToolbar(box, () => tryAutoload());
+    box.prepend(bar);
+    box.savedSize = JSON.stringify(DEFAULT_SIZE); // что лежит в storage: обновлять при каждой записи размера
+    storage.get([SIZE_KEY, POS_KEY, LOCK_KEY, COLLAPSED_KEY, AUTO_KEY, FADE_KEY]).then((s) => {
+      applyFade(box, s[FADE_KEY]);
+      if (s[SIZE_KEY]) { applySize(box, s[SIZE_KEY]); box.savedSize = JSON.stringify(s[SIZE_KEY]); }
+      autoload = !!s[AUTO_KEY];
+      restore(s);
+    });
     new ResizeObserver(() => {
       if (box.classList.contains("sj-theatre")) return;
       clearTimeout(box.sizeTimer);
-      box.sizeTimer = setTimeout(() => storage.set({ [SIZE_KEY]: { w: box.style.width, h: box.style.height } }), 300);
+      box.sizeTimer = setTimeout(() => {
+        const size = { w: box.style.width, h: box.style.height };
+        if (JSON.stringify(size) === box.savedSize) return; // размер не меняли: не затираем выбранный в меню или в другой вкладке
+        box.savedSize = JSON.stringify(size);
+        storage.set({ [SIZE_KEY]: size });
+      }, 300);
     }).observe(box);
 
     const start = document.createElement("button");
     start.textContent = "▶ Смотреть здесь";
     start.style.cssText = btnCss + "flex:1;width:100%;border-radius:0;background:#222;color:#fff;";
-    start.addEventListener("click", async () => {
+    let busy = false;
+    const begin = async (agreed) => {
+      if (busy) return;
+      busy = true;
       try {
-        if (!(await confirmOnce())) return;
+        if (!agreed && !(await confirmOnce())) return;
         start.textContent = "Загрузка плееров…";
         await showPlayers(box, start, id);
       } catch (err) {
         console.error("[Site Jumper]", err);
         start.textContent = "Не удалось загрузить плееры — нажмите, чтобы повторить";
+      } finally {
+        busy = false;
       }
-    });
+    };
+    start.addEventListener("click", () => begin(false));
+    // Согласие на сторонние плееры дано в меню, рядом с самой настройкой. Во вкладке, открытой в фоне, ждём, пока её откроют.
+    const tryAutoload = () => {
+      if (!autoload || !start.isConnected || box.classList.contains("sj-collapsed")) return;
+      if (document.hidden) return document.addEventListener("visibilitychange", tryAutoload, { once: true });
+      autoload = false; // один раз на блок
+      begin(true);
+    };
     box.appendChild(start);
     return box;
   }
 
+  // Недавно открытые (меню расширения). При SPA-переходе заголовок меняется позже адреса — тогда запись обновится.
+  let remembered = "";
+  async function remember(id, title) {
+    const name = title.querySelector("h1").textContent.trim();
+    const key = `${id} ${name}`;
+    if (!name || key === remembered || api.extension?.inIncognitoContext) return;
+    remembered = key;
+    const { recent } = await storage.get("recent");
+    await storage.set({ recent: addRecent(recent, { id, kind: location.pathname.split("/")[1], title: name }) });
+  }
+
+  // Прозрачность, выбор оценок в меню и выданный доступ (background.js удаляет кеш) видны сразу, без обновления страницы.
+  api.storage?.onChanged?.addListener((ch) => {
+    const embed = document.getElementById(EMBED_ID);
+    if (ch[FADE_KEY] && embed) applyFade(embed, ch[FADE_KEY].newValue);
+    if (ch[HIDDEN_KEY]) setImdbOn(ch[HIDDEN_KEY].newValue);
+    const cache = ratingsList && ch["ratings:" + ratingsList.dataset.id];
+    if (!ratingsList || !(ch[HIDDEN_KEY] || (cache && !cache.newValue))) return;
+    ratingsList.remove();
+    ratingsList = null;
+    sync();
+  });
+
   function sync() {
+    if (!document.querySelector(`#${EMBED_ID}.sj-theatre`)) document.getElementById(BACKDROP_ID)?.remove(); // блок в режиме кино убрали (другой фильм) — затемнение не должно остаться
     let box = document.getElementById(EMBED_ID);
     const id = filmId(location.href);
     if (!id) { box?.remove(); document.getElementById(RATINGS_ID)?.remove(); return; }
@@ -310,8 +561,9 @@
 
     if (box && box.dataset.id !== id) { box.remove(); box = null; } // другой фильм (SPA)
     box ??= buildEmbed(id);
-    if (box.nextElementSibling !== title) title.before(box);
+    if (box.nextElementSibling !== title) { title.before(box); box.refit?.(); } // перенос в DOM закрывает popover — поднимаем снова
     placeRatings(id, title);
+    remember(id, title);
   }
 
   // Кинопоиск — SPA: React перерисовывает страницу и меняет адрес без перезагрузки.
@@ -319,8 +571,8 @@
   const schedule = () => {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; sync(); });
+    requestAnimationFrame(() => { queued = false; sync(); markLists(); });
   };
-  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(schedule).observe(document.body, { childList: true, characterData: true, subtree: true });
   sync();
 })();

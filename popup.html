@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Site Jumper</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { width: 300px; margin: 0; padding: 14px; font: 14px/1.4 system-ui, sans-serif; }
+  h2 { margin: 16px 0 6px; font-size: 13px; opacity: .7; }
+  h2:first-child { margin-top: 0; }
+  label { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; cursor: pointer; }
+  small { display: block; opacity: .7; }
+  button, select { font: inherit; padding: 5px 10px; }
+  #access { margin-bottom: 14px; padding: 10px; border-radius: 8px; background: #f602; }
+  #access button { display: block; margin-top: 8px; border: 0; border-radius: 999px; background: #d94f00; color: #fff; font-weight: 600; cursor: pointer; }
+  #recent { margin: 0; padding: 0; list-style: none; }
+  #recent a { display: block; padding: 3px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row { display: flex; gap: 8px; margin-top: 8px; }
+</style>
+<body>
+  <div id="access" hidden>
+    Браузер не дал расширению доступ к части сайтов: без него нет оценок или плееров.
+    <button id="grant">Разрешить доступ</button>
+  </div>
+
+  <h2>Недавно открытые</h2>
+  <ul id="recent"></ul>
+  <button id="clear">Очистить список</button>
+
+  <h2>Плеер</h2>
+  <label><input type="checkbox" id="autoload"><span>Загружать плеер сразу<small>Без кнопки и без вопроса: плееры сторонние, в них возможна реклама</small></span></label>
+  <label>Размер <select id="size"></select></label>
+  <label>Прозрачность <select id="fade"><option value="1">нет</option><option value="0.75">25%</option><option value="0.5">50%</option><option value="0.25">75%</option></select></label>
+  <small>Просвечивает перемещённый плеер, пока на него не навели мышь</small>
+
+  <h2>Показывать оценки</h2>
+  <div id="ratings"></div>
+
+  <h2>Подтверждения</h2>
+  <button id="ask">Снова спрашивать перед загрузкой</button>
+  <small style="margin-top:12px">Размер и загрузка плеера меняются после обновления страницы.</small>
+
+  <script src="rules.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

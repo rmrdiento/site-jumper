@@ -74,3 +74,30 @@ test("«Не указано» не ищется как озвучка", () => {
   const { voiceIndex, NO_NAME } = require("./rules.js");
   assert.equal(voiceIndex([{ name: NO_NAME }], NO_NAME), -1);
 });
+
+test("цвет оценки одинаков для всех шкал", () => {
+  const { ratingColor } = require("./rules.js");
+  const [good, mid, bad] = ["#3bb33b", "#777", "#f00"];
+  assert.deepEqual([[7, "/10"], [3.5, "/5"], [70, "/100"], [70, "%"]].map((a) => ratingColor(...a)), [good, good, good, good]);
+  assert.deepEqual([[6.9, "/10"], [2.5, "/5"], [50, "%"]].map((a) => ratingColor(...a)), [mid, mid, mid]);
+  assert.deepEqual([[4.9, "/10"], [2.4, "/5"], [0, "%"]].map((a) => ratingColor(...a)), [bad, bad, bad]);
+});
+
+test("плеер не уходит за край окна", () => {
+  const { clampPos } = require("./rules.js");
+  const size = { w: 500, h: 300 }, view = { w: 1000, h: 800 };
+  assert.deepEqual(clampPos({ x: 100, y: 50 }, size, view), { x: 100, y: 50 });
+  assert.deepEqual(clampPos({ x: 900, y: 700 }, size, view), { x: 500, y: 500 });
+  assert.deepEqual(clampPos({ x: -5, y: -5 }, size, view), { x: 0, y: 0 });
+  assert.deepEqual(clampPos({ x: 50, y: 50 }, { w: 2000, h: 900 }, view), { x: 0, y: 0 });
+});
+
+test("недавние: новый первым, без повторов, не больше десяти", () => {
+  const { addRecent } = require("./rules.js");
+  let list;
+  for (let i = 0; i < 12; i++) list = addRecent(list, { id: String(i) });
+  assert.equal(list.length, 10);
+  list = addRecent(list, { id: "5" });
+  assert.equal(list[0].id, "5");
+  assert.equal(list.filter((r) => r.id === "5").length, 1);
+});

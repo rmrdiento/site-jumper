@@ -9,17 +9,19 @@ const row = (o) => JSON.stringify({ results: { bindings: [Object.fromEntries(Obj
 const page = (v) => `<script type="application/ld+json">{"aggregateRating":{"bestRating":5,"@type":"AggregateRating","ratingValue":${v}}}</script>`;
 const XML = '<rating><kp_rating num_vote="1">9.1</kp_rating><imdb_rating num_vote="2">9.3</imdb_rating></rating>';
 
-function setup(routes, { store = {}, brokenStorage = false } = {}) {
+function setup(routes, { store = {}, brokenStorage = false, access = true } = {}) {
   const urls = [];
-  let listener;
+  let listener, granted;
   const ctx = {
     URL, AbortSignal, module: undefined,
     chrome: {
       storage: { local: {
-        get: async (k) => { if (brokenStorage) throw new Error("get"); return { [k]: store[k] }; },
+        get: async (k) => { if (brokenStorage) throw new Error("get"); return k === null ? { ...store } : { [k]: store[k] }; },
+        remove: async (keys) => { for (const k of keys) delete store[k]; },
         set: async (o) => { if (brokenStorage) throw new Error("QUOTA"); Object.assign(store, o); },
       } },
-      runtime: { onMessage: { addListener: (f) => { listener = f; } } },
+      runtime: { onMessage: { addListener: (f) => { listener = f; } }, getManifest: () => ({ host_permissions: ["https://x/*"] }) },
+      permissions: { contains: async () => access, onAdded: { addListener: (f) => { granted = f; } } },
     },
     fetch: async (url) => {
       urls.push(url);
@@ -29,7 +31,7 @@ function setup(routes, { store = {}, brokenStorage = false } = {}) {
   };
   vm.runInNewContext(SRC, ctx);
   const send = (msg) => new Promise((resolve) => { if (!listener(msg, {}, resolve)) resolve("ignored"); });
-  return { send, urls, store };
+  return { send, urls, store, grant: () => granted() };
 }
 
 const ALL = {
@@ -54,7 +56,8 @@ test("Wikidata не ответила — остаётся IMDb, кеш толь�
   const t = setup({ "326.xml": XML });
   const res = plain(await t.send({ type: "ratings", id: "326" }));
   assert.deepEqual(res.list, [{ name: "IMDb", value: 9.3, suffix: "/10", url: null }]);
-  assert.match(res.problem, /Wikidata — HTTP 404/);
+  assert.deepEqual(res.failed, [{ name: "Wikidata", reason: "HTTP 404" }]);
+  assert.equal(res.noAccess, false);
   assert.ok(t.store["ratings:326"].until - Date.now() <= 10 * 60 * 1000);
 });
 
@@ -102,7 +105,7 @@ test("в service worker rules.js подключается через importScrip
   const loaded = [];
   vm.runInNewContext(fs.readFileSync(__dirname + "/background.js", "utf8"), {
     importScripts: (f) => loaded.push(f),
-    chrome: { runtime: { onMessage: { addListener() {} } } },
+    chrome: { runtime: { onMessage: { addListener() {} } }, permissions: { onAdded: { addListener() {} } } },
   });
   assert.deepEqual(loaded, ["rules.js"]);
 });
@@ -111,7 +114,7 @@ test("не ответивший сайт назван вместе с причи
   const routes = { ...ALL };
   delete routes["letterboxd.com/film/shawshank"];
   const res = plain(await setup(routes).send({ type: "ratings", id: "326" }));
-  assert.equal(res.problem, "Letterboxd — HTTP 404");
+  assert.deepEqual(res.failed, [{ name: "Letterboxd", reason: "HTTP 404" }]);
   assert.equal(res.list.length, 3);
 });
 
@@ -119,5 +122,24 @@ test("сбой источника IMDb тоже назван", async () => {
   const routes = { ...ALL };
   delete routes["326.xml"];
   const res = plain(await setup(routes).send({ type: "ratings", id: "326" }));
-  assert.match(res.problem, /^IMDb — HTTP 404/);
+  assert.deepEqual(res.failed, [{ name: "IMDb", reason: "HTTP 404" }]);
+});
+
+test("нет прав на сайты — noAccess; после выдачи прав кеш оценок чистится, остальное остаётся", async () => {
+  const t = setup({ "326.xml": XML }, { access: false, store: { lastVoice: "Дубляж" } });
+  assert.equal(plain(await t.send({ type: "ratings", id: "326" })).noAccess, true);
+  assert.ok(t.store["ratings:326"]);
+  await t.grant();
+  assert.deepEqual(t.store, { lastVoice: "Дубляж" });
+});
+
+test("imdb для подборок: только один запрос, ответ в кеше; заглушка не запоминается как «оценки нет»", async () => {
+  const t = setup({ "326.xml": XML, "5.xml": "<html>captcha</html>", "6.xml": '<rating><kp_rating num_vote="1">7</kp_rating></rating>' });
+  assert.equal((await t.send({ type: "imdb", id: "326" })).value, 9.3);
+  assert.equal((await t.send({ type: "imdb", id: "326" })).value, 9.3);
+  assert.deepEqual(t.urls, ["https://rating.kinopoisk.ru/326.xml"]);
+  assert.ok((await t.send({ type: "imdb", id: "5" })).error);
+  assert.equal(t.store["imdb:5"], undefined);
+  assert.equal((await t.send({ type: "imdb", id: "6" })).value, null);
+  assert.equal(t.store["imdb:6"].value, null);
 });

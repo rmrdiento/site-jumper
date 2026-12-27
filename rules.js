@@ -72,4 +72,25 @@ const asRating = (v) => (v !== undefined && Number.isFinite(Number(v)) ? Number(
 const parseImdbXml = (xml) => asRating(/<imdb_rating[^>]*>([\d.]+)</.exec(xml)?.[1]) || null; // 0 у Кинопоиска — «оценки нет»
 const parseAggregate = (html) => asRating(/"aggregateRating"\s*:\s*\{[^{}]*?"ratingValue"\s*:\s*"?([\d.]+)/.exec(html)?.[1]);
 
-if (typeof module !== "undefined") module.exports = { filmId, mirrorUrl, voiceIndex, NO_NAME, normalizePlayers, PLAYERS_API, wikidataUrl, wikidataIds, ratingPages, parseImdbXml, parseAggregate };
+const RATING_NAMES = ["IMDb", "Letterboxd", "RT", "Metacritic"];
+
+// Цвета и границы как у самого Кинопоиска: от 7 — зелёный, от 5 — серый, ниже — красный. Шкала — из подписи: "/10", "/5", "/100" или "%".
+function ratingColor(value, suffix) {
+  const ten = (value * 10) / (suffix === "%" ? 100 : Number(suffix.slice(1)));
+  return ten >= 7 ? "#3bb33b" : ten >= 5 ? "#777" : "#f00";
+}
+
+const DEFAULT_SIZE = { w: "582px", h: "280px" };
+// L шире колонки фильма: в колонке его ограничивает max-width, а у перемещённого плеера это настоящая ширина.
+const SIZE_PRESETS = [["S", { w: "440px", h: "220px" }], ["M", DEFAULT_SIZE], ["L", { w: "900px", h: "380px" }]];
+
+// Плеер целиком в окне; не помещается — прижат к левому верхнему углу, чтобы панель с кнопками была доступна.
+const clampPos = (pos, size, view) => ({
+  x: Math.max(0, Math.min(pos.x, view.w - size.w)),
+  y: Math.max(0, Math.min(pos.y, view.h - size.h)),
+});
+
+// Недавно открытые: новый — первым, без повторов.
+const addRecent = (list, item, max = 10) => [item, ...(list ?? []).filter((r) => r.id !== item.id)].slice(0, max);
+
+if (typeof module !== "undefined") module.exports = { RATING_NAMES, ratingColor, DEFAULT_SIZE, SIZE_PRESETS, clampPos, addRecent, filmId, mirrorUrl, voiceIndex, NO_NAME, normalizePlayers, PLAYERS_API, wikidataUrl, wikidataIds, ratingPages, parseImdbXml, parseAggregate };

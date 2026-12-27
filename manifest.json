@@ -1,10 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Site Jumper",
-  "version": "0.9.2",
+  "version": "0.12.0",
   "description": "Встраивает плееры (список берётся с того же API, что и у зеркала) над заголовком фильма на страницах фильмов и сериалов Кинопоиска, с выбором плеера и озвучки, и показывает оценки IMDb, Letterboxd, Rotten Tomatoes и Metacritic.",
   "permissions": ["storage", "declarativeNetRequest"],
   "host_permissions": ["*://*.kinopoisk.ru/*", "*://kinopoisk.ru/*", "https://fbphdplay.top/*", "https://query.wikidata.org/*", "https://letterboxd.com/*", "https://www.rottentomatoes.com/*", "https://www.metacritic.com/*"],
+  "action": {
+    "default_title": "Site Jumper",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/16.png", "48": "icons/48.png" }
+  },
   "background": {
     "service_worker": "background.js",
     "scripts": ["rules.js", "background.js"]
@@ -17,6 +22,7 @@
     "gecko": {
       "id": "site-jumper@rmr",
       "strict_min_version": "121.0",
+      "update_url": "https://github.com/rmrdiento/site-jumper/releases/latest/download/updates.json",
       "data_collection_permissions": { "required": ["none"] }
     }
   },
