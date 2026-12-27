@@ -167,7 +167,8 @@
     note("Другие сайты: загрузка…");
     // через then: после перезагрузки расширения sendMessage бросает сразу, а не отклоняет промис
     Promise.resolve().then(() => api.runtime.sendMessage({ type: "ratings", id })).then((res) => {
-      if (!res?.list?.length) return note("Другие сайты: нет оценок");
+      const problem = res?.problem && `Не все сайты: ${res.problem}`;
+      if (!res?.list?.length) return note(problem || "Другие сайты: нет оценок");
       list.textContent = "";
       list.style.opacity = "";
       for (const r of res.list) {
@@ -184,6 +185,12 @@
         row.append(name, value);
         list.appendChild(row);
       }
+      if (problem) {
+        const row = document.createElement("div");
+        row.textContent = problem;
+        row.style.cssText = "opacity:.6;font-size:12px;";
+        list.appendChild(row);
+      }
     }).catch((err) => {
       console.error("[Site Jumper]", err);
       note("Другие сайты: не загрузились");
@@ -194,9 +201,15 @@
   // Колонка рейтинга (класс с хешем, поэтому по началу имени); не нашли — ставим под заголовком.
   let ratingsList = null;
   function placeRatings(id, title) {
+    // Список уже вставила вторая копия расширения: не добавляем свой и не перетягиваем (иначе дубль и вечная борьба за место).
+    const other = document.getElementById(RATINGS_ID);
+    if (other && other !== ratingsList) { ratingsList?.remove(); return; }
     // Узел храним: если React выбросил колонку вместе со списком, вставляем тот же без нового запроса.
     if (ratingsList?.dataset.id !== id) ratingsList = buildRatings(id);
     const list = ratingsList;
+    // Тёмная тема: цвет берём у самого заголовка (обёртка может оставаться чёрной), иначе текст не видно.
+    const color = getComputedStyle(title.querySelector("h1")).color;
+    if (list.style.color !== color) list.style.color = color;
     const column = document.querySelector('[class*="styles_filmRating"]');
     const rating = column?.contains(title) ? null : column?.firstElementChild;
     if (rating && rating !== list) { if (list.previousElementSibling !== rating) rating.after(list); }
@@ -290,8 +303,7 @@
     if (!id) { box?.remove(); document.getElementById(RATINGS_ID)?.remove(); return; }
     if (!loadedOnFilm) { reloading ||= (location.reload(), true); return; } // shortcut: страница перезагружается при SPA-переходе на фильм; без неё не обойтись, CSP не снять у уже загруженного документа
 
-    const stale = document.getElementById(RATINGS_ID);
-    if (stale && stale.dataset.id !== id) stale.remove(); // оценки прошлого фильма не должны висеть, пока рисуется новый
+    for (const stale of document.querySelectorAll("#" + RATINGS_ID)) if (stale.dataset.id !== id) stale.remove(); // оценки прошлого фильма не должны висеть, пока рисуется новый
 
     const title = findTitle();
     if (!title) return; // страница ещё рисуется: повторим на следующей мутации

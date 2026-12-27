@@ -54,6 +54,7 @@ test("Wikidata не ответила — остаётся IMDb, кеш толь�
   const t = setup({ "326.xml": XML });
   const res = plain(await t.send({ type: "ratings", id: "326" }));
   assert.deepEqual(res.list, [{ name: "IMDb", value: 9.3, suffix: "/10", url: null }]);
+  assert.match(res.problem, /Wikidata — HTTP 404/);
   assert.ok(t.store["ratings:326"].until - Date.now() <= 10 * 60 * 1000);
 });
 
@@ -104,4 +105,12 @@ test("в service worker rules.js подключается через importScrip
     chrome: { runtime: { onMessage: { addListener() {} } } },
   });
   assert.deepEqual(loaded, ["rules.js"]);
+});
+
+test("не ответивший сайт назван вместе с причиной", async () => {
+  const routes = { ...ALL };
+  delete routes["letterboxd.com/film/shawshank"];
+  const res = plain(await setup(routes).send({ type: "ratings", id: "326" }));
+  assert.equal(res.problem, "Letterboxd — HTTP 404");
+  assert.equal(res.list.length, 3);
 });

@@ -17,7 +17,7 @@ const players = async (id) => ({ json: JSON.parse(await getText(`${PLAYERS_API}?
 async function ratings(id) {
   const key = "ratings:" + id;
   const { [key]: cached } = await api.storage.local.get(key).catch(() => ({}));
-  if (cached && Date.now() < cached.until) return { list: cached.list };
+  if (cached && Date.now() < cached.until) return { list: cached.list, problem: cached.problem };
 
   const [xml, wikidata] = await Promise.allSettled([
     getText(`https://rating.kinopoisk.ru/${id}.xml`),
@@ -36,10 +36,15 @@ async function ratings(id) {
     if (value !== null) list.push({ ...p, value }); // 0% — настоящая оценка
   });
 
+  // Не ответивший сайт называем вместе с причиной, а не молчим (без Wikidata нет и адресов остальных).
+  const failed = [["Wikidata", wikidata], ...pages.map((p, i) => [p.name, answers[i]])]
+    .filter(([, r]) => r.status === "rejected").map(([name, r]) => `${name} — ${r.reason?.message ?? r.reason}`);
+  const problem = failed.join("; ") || undefined;
+
   // shortcut: старые записи не удаляются (по паре сотен байт на фильм), чистить, если упрёмся в квоту storage.
   const full = imdb && wikidata.status === "fulfilled" && list.length === pages.length + 1;
-  await api.storage.local.set({ [key]: { until: Date.now() + (full ? FULL_TTL : PARTIAL_TTL), list } }).catch(() => {});
-  return { list };
+  await api.storage.local.set({ [key]: { until: Date.now() + (full ? FULL_TTL : PARTIAL_TTL), list, problem } }).catch(() => {});
+  return { list, problem };
 }
 
 const HANDLERS = { players, ratings };
