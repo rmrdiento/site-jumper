@@ -37,7 +37,7 @@ async function ratings(id) {
   });
 
   // Не ответивший сайт называем вместе с причиной, а не молчим (без Wikidata нет и адресов остальных).
-  const failed = [["Wikidata", wikidata], ...pages.map((p, i) => [p.name, answers[i]])]
+  const failed = [["IMDb", xml], ["Wikidata", wikidata], ...pages.map((p, i) => [p.name, answers[i]])]
     .filter(([, r]) => r.status === "rejected").map(([name, r]) => `${name} — ${r.reason?.message ?? r.reason}`);
   const problem = failed.join("; ") || undefined;
 

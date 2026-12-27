@@ -114,3 +114,10 @@ test("не ответивший сайт назван вместе с причи
   assert.equal(res.problem, "Letterboxd — HTTP 404");
   assert.equal(res.list.length, 3);
 });
+
+test("сбой источника IMDb тоже назван", async () => {
+  const routes = { ...ALL };
+  delete routes["326.xml"];
+  const res = plain(await setup(routes).send({ type: "ratings", id: "326" }));
+  assert.match(res.problem, /^IMDb — HTTP 404/);
+});
